@@ -11,10 +11,10 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-montagnes-v4.png">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon-montagnes-v4.png">
-<title>Traversée 2027 · v1.315 hors ligne</title>
+<title>Traversée 2027 · v1.316 hors ligne</title>
 <link rel="stylesheet" href="./vendor/leaflet.css">
 <link rel="stylesheet" href="./vendor/maplibre-gl.css">
-<link rel="stylesheet" href="./home.css?v=1.315">
+<link rel="stylesheet" href="./home.css?v=1.316">
 <link rel="stylesheet" href="./offline.css?v=1.298">
 <link rel="stylesheet" href="./reset.css?v=1.298">
 <style>
@@ -641,7 +641,7 @@ html,body{height:100%;overflow:hidden}
 #gasView.active .waterItem{padding:16px 14px;min-height:112px}
 </style>
 <link rel="stylesheet" href="./soleil-font.css?v=1.298"><link rel="stylesheet" href="./soleil.css?v=1.298">
-<link rel="stylesheet" href="./services.css?v=1.315">
+<link rel="stylesheet" href="./services.css?v=1.316">
 </head>
 <body>
 <dialog id="tripDialog" aria-labelledby="tripDialogTitle"><header><h2 id="tripDialogTitle">Ma randonnée</h2><button type="button" id="tripClose" aria-label="Fermer">×</button></header><button type="button" data-trip="traversee"><b>Ma traversée</b><small>Ouistreham → Estérel · 2027</small></button><button type="button" data-trip="alpes-mancelles"><b>Ma rando de 3 jours</b><small>Alpes Mancelles · boucle de Fresnay</small></button><p id="tripStatus" role="status"></p></dialog>
@@ -768,6 +768,7 @@ html,body{height:100%;overflow:hidden}
       </div>
       </details>
       <div id="gasTracker" class="gasTracker"></div>
+      <div class="gasFilters"><input id="gasFind" aria-label="Rechercher un magasin" type="search" placeholder="Ville ou enseigne"><select id="gasFilter" aria-label="Filtrer les points gaz"><option value="">Tous les points</option><option value="yes">Confirmés</option><option value="doc">Gaz ou catalogue</option><option value="call">À appeler</option><option value="no">Écartés</option></select></div>
       <div class="waterList" id="gasList"></div>
     </div>
   </section>
@@ -1064,7 +1065,7 @@ window.addEventListener("message", e => {
 });
 </script>
 
-<script src="./route-data.js?v=1.298"></script>
+<script src="./route-data.js?v=1.316"></script>
 <script src="./trip-alpes.js?v=1.298"></script>
 <script src="./route-engine.js?v=1.298"></script>
 <script>
@@ -1408,7 +1409,7 @@ document.getElementById("storeKmInput")?.addEventListener("keydown",event=>{
 
 <script id="water-search">
 (()=>{
-const GPX_WATER_URL='./water-points.json?v=1.298';
+const GPX_WATER_URL='./water-points.json?v=1.316';
 const WATER_RADIUS_METERS=8000;
 const WATER_LIMIT=DATA.routeId==='alpes-mancelles'?100:24;
 const EARTH_METERS=6371008.8;
@@ -1696,7 +1697,7 @@ waterKmInput?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.p
 })();
 </script>
 
-<script src="./gas-points.js?v=1.298"></script>
+<script src="./gas-points.js?v=1.316"></script>
 <script id="gas-search">
 (()=>{
   const rows=DATA.routeId==='alpes-mancelles'?[]:window.TRAVERSEE_GAS_POINTS;
@@ -1719,8 +1720,14 @@ waterKmInput?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.p
       .filter(point=>point.delta>=0)
       .sort((a,b)=>(Math.abs(a.delta)+a.offRouteMeters/1000)-(Math.abs(b.delta)+b.offRouteMeters/1000)||a.km-b.km);
   }
+  let origin=0;
+  const find=document.getElementById('gasFind'),filter=document.getElementById('gasFilter');
+  const norm=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  find.oninput=filter.onchange=()=>render(origin);
   function render(km){
-    const points=rankedPoints(km);
+    origin=km;
+    const tracker=window.TraverseeGasTracker;
+    const points=rankedPoints(km).filter(p=>(!filter.value||tracker?.level(p)===filter.value)&&norm(p.name).includes(norm(find.value.trim())));
     status.textContent='Position : km '+formatKm(km);
     list.innerHTML=points.length?points.map((point,index)=>{
       const onTrace=point.offRouteMeters<=40;
@@ -1731,8 +1738,8 @@ waterKmInput?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.p
       const hours=point.hours?'<div class="waterDesc">'+escapeHtml(point.hours)+'</div>':'';
       const contact=point.phone?'<div class="gasContactNumber">Tél. '+escapeHtml(point.phone)+'</div>':'';
       const actions='<div class="gasItemActions'+(point.phone?'':' gasItemActionsSingle')+'">'+(point.phone?'<a class="gasMapLink gasCallAction" href="tel:'+escapeHtml(point.phone.replace(/[^+0-9]/g,''))+'" aria-label="Appeler '+escapeHtml(displayName)+'">Appeler</a>':'')+'<button type="button" class="gasMapLink gasMapAction" data-gas-point="'+escapeHtml(point.id)+'" aria-label="Ouvrir '+escapeHtml(displayName)+' sur la carte">Voir la carte</button></div>';
-      return '<article class="waterItem gasItem"><div class="waterDistance">'+escapeHtml(routeDistance)+'</div><div class="waterName">'+escapeHtml(displayName)+'</div><div class="waterDesc">km '+formatKm(point.km)+' · '+escapeHtml(offset)+'</div>'+hours+contact+actions+'</article>';
-    }).join(''):'<div class="waterEmpty">Aucun autre point gaz prévu jusqu’à l’arrivée.</div>';
+      return '<article class="waterItem gasItem"><div class="waterDistance">'+escapeHtml(routeDistance)+'</div><div class="waterName">'+escapeHtml(displayName)+'</div><div class="waterDesc">km '+formatKm(point.km)+' · '+escapeHtml(offset)+'</div>'+(tracker?.card(point)||'')+hours+contact+actions+'</article>';
+    }).join(''):'<div class="waterEmpty">Aucun point gaz correspondant devant toi.</div>';
     list.scrollTop=0;
   }
   list.addEventListener('click',e=>{const id=e.target.closest('[data-gas-point]')?.dataset.gasPoint;const p=projectedPoints().find(p=>p.id===id);if(p)window.TraverseeHome.showPoint(p,'gas')});
@@ -1762,7 +1769,7 @@ waterKmInput?.addEventListener('keydown',event=>{if(event.key==='Enter'){event.p
     },error=>{busy(false);status.textContent=gpsErrorMessage(error);},{enableHighAccuracy:true,timeout:12000,maximumAge:15000});
   });
   kmButton.addEventListener('click',simulate);
-  window.TraverseeGas={render};
+  window.TraverseeGas={render,refresh:()=>render(origin)};
   input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();simulate();}});
   document.getElementById('openGasBtn').addEventListener('click',()=>{
     openAppView('gas');
@@ -3016,17 +3023,17 @@ clearPreparedResults();renderPrepState();alignMenuBack();
 <script src="./vendor/leaflet.js"></script>
 <script src="./home-bivouac.js?v=1.298"></script>
 <script src="./vendor/maplibre-gl.js"></script>
-<script src="./offline-core.js?v=1.315"></script>
+<script src="./offline-core.js?v=1.316"></script>
 <script src="./home-map.js?v=1.298"></script>
-<script src="./gas-tracker.js?v=1.298"></script>
+<script src="./gas-tracker.js?v=1.316"></script>
 <script src="./reset-points.js?v=1.298"></script>
 <script src="./reset-engine.js?v=1.298"></script>
 <script src="./reset.js?v=1.298"></script>
-<script src="./home.js?v=1.315"></script><script src="./home-arrival.js?v=1.315"></script><script src="./backups.js?v=1.298"></script>
-<script src="./offline.js?v=1.315"></script>
-<script src="./app-update.js?v=1.315"></script>
+<script src="./home.js?v=1.316"></script><script src="./home-arrival.js?v=1.316"></script><script src="./backups.js?v=1.298"></script>
+<script src="./offline.js?v=1.316"></script>
+<script src="./app-update.js?v=1.316"></script>
 <!-- deploy-refresh-v194 -->
-<script src="./services.js?v=1.315"></script>
+<script src="./services.js?v=1.316"></script>
 </body>
 </html>
 

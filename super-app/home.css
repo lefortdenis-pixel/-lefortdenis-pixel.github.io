@@ -118,3 +118,19 @@ html,body{background:#fff}
 
 /* Direct route choices stay usable while GPS fixes continue. */
 .homeRouteButtons{display:flex;gap:8px;margin-top:7px}.homeRouteButtons button{flex:1;min-height:46px;border:1px solid #dfe5e0;border-radius:12px;padding:10px 12px;background:#fff;color:#203b30;font:inherit;font-size:14px;font-weight:750;cursor:pointer}.homeRouteButtons button[aria-pressed="true"]{background:#203b30;border-color:#203b30;color:#fff}.homeRouteButtons[hidden],#homeRouteChoice[hidden]{display:none!important}
+#gasView .gasFilters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 12px}
+#gasView .gasFilters>*{width:100%;min-width:0;border:1px solid #21123838;border-radius:12px;background:#fffdf5;color:#211238;font:inherit;font-size:16px;padding:10px 8px;min-height:44px}
+#gasView .gasProof{display:inline-block;font-size:13px;font-weight:700;color:#68431e;background:#ffedc8;border-radius:9px;padding:5px 9px;margin:8px 0}
+#gasView .gasProof.doc{background:#e2ebff;color:#1847a3}
+#gasView .gasProof.yes{background:#d2f3df;color:#165436}
+#gasView .gasProof.no{background:#ffe0dc;color:#9b271c}
+.gasCheck summary,.gasDial{display:inline-block;padding:12px 0;color:#194dc5;font-weight:700;cursor:pointer}
+.gasCheck summary::before{content:'+ '}.gasCheck[open] summary::before{content:'− '}
+.gasCheck form{padding:10px;border:1px solid #21123830;border-radius:14px}
+.gasCheck form p{font-size:14px;margin:0 0 5px}
+.gasCheck form div{display:grid;grid-template-columns:1fr 1fr}
+#gasView .gasCheck label{display:flex;align-items:center;gap:8px;min-height:44px}
+#gasView .gasCheck input{width:20px;height:20px;accent-color:#195bff}
+#gasView .gasCheck button{color:#211238;background:transparent;border:0;padding:10px 8px;font-size:14px;min-height:44px;font-weight:700}
+#gasView .gasCheck button:first-of-type{background:#211238;color:#fff4af;border-radius:12px}
+#gasDecision .gasDial{margin-left:8px}

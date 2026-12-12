@@ -9,18 +9,63 @@
  function remaining(cart,now=Date.now()){
   return cart?Math.max(0,cart.grams/RATE-Math.max(0,(now-startTime(cart.started))/DAY)):null;
  }
+ const FORMATS=[100,110,230,450];
+ const record=p=>state.checks?.[p.id];
+ function level(p){
+  const check=record(p);
+  if(check)return check.no?'no':'yes';
+  return ['Catalogue','Gaz sur place'].includes(p.rank)?'doc':'call';
+ }
+ function label(p){
+  const check=record(p);
+  if(check)return (check.no?'Indisponible':'Confirmé · '+check.sizes.join(' / ')+' g')+' · '+check.date;
+  return p.rank==='Catalogue'?'Catalogue · stock à vérifier':p.rank==='Gaz sur place'?'Gaz vendu · raccord à vérifier':'À appeler';
+ }
+ function card(p){
+  const checked=record(p);
+  return '<div class="gasProof '+level(p)+'">'+esc(label(p))+'</div><div class="waterDesc">'+esc(p.reason||'')+'</div>'+
+   '<details class="gasCheck"><summary>Résultat de mon appel</summary><form data-check="'+esc(p.id)+'"><p>Formats à vis confirmés pour mon passage</p><div>'+
+   FORMATS.map(g=>'<label><input type="checkbox" value="'+g+'" '+(checked?.sizes?.includes(g)?'checked':'')+'> '+g+' g</label>').join('')+
+   '</div><button>Confirmer</button><button name="no" formnovalidate>Indisponible</button>'+(checked?'<button name="reset" formnovalidate>Effacer</button>':'')+'<p role="status"></p></form></details>';
+ }
+ // Group nearby outlets so two shops in the same town do not count as a fallback.
+ function stops(points){
+  const groups=[];
+  for(const p of points){
+   const last=groups.at(-1);
+   if(last&&p.km-last.start<5)last.items.push(p);
+   else groups.push({start:p.km,items:[p]});
+  }
+  return groups.map(g=>g.items.find(p=>level(p)==='yes')||g.items[0]);
+ }
  function assess({km,length,points,days,margin=MARGIN,pace=PACE,rest=0,travelDays=null}){
   const usable=Math.max(0,days-margin);
   const trip=(from,to,extra=0)=>travelDays?travelDays(from,to,extra):(Math.max(0,to-from)+extra)/pace;
   const to=p=>trip(km,Math.max(km,p.km),2*(p.offRouteMeters||0)/1000)+rest;
-  /* Every plausible store counts, regardless of provenance status. A contact-only campsite is not a shop. */
-  const known=points.filter(p=>p.kind!=='contact'&&p.offRouteMeters<=5000&&p.km>=km-.05).sort((a,b)=>a.km-b.km);
+  const known=points.filter(p=>p.offRouteMeters<=5000&&p.km>=km-.05&&level(p)!=='no').sort((a,b)=>a.km-b.km);
   const finish=trip(km,length)+rest;
   if(finish<=usable)return {kind:'finish',finish};
-  const reachable=known.filter(p=>to(p)<=usable),target=reachable.at(-1);
-  if(!target)return {kind:'urgent',target:known[0]||null,travel:known[0]?to(known[0]):null};
-  const next=known[known.indexOf(target)+1];
-  return {kind:'buy',target,next,travel:to(target),after:days-to(target),nextTravel:next?to(next):finish,gap:trip(target.km,next?.km??length,2*(next?.offRouteMeters||0)/1000)};
+  const reliable=known.filter(p=>['yes','doc'].includes(level(p)));
+  const reachable=stops(reliable.filter(p=>to(p)<=usable));
+  // Leave one independent option before the reserve, unless a shop was confirmed.
+  const confirmed=reachable.filter(p=>level(p)==='yes').at(-1);
+  const target=confirmed||reachable.at(-2)||reachable[0];
+  if(!target){
+   const lead=known.find(p=>to(p)<=days&&p.phone)||known[0]||null;
+   return {kind:'urgent',target:lead,travel:lead?to(lead):null};
+  }
+  const next=reachable.find(p=>p.km>=target.km+5);
+  return {kind:'buy',target,next,travel:to(target),after:days-to(target)};
+ }
+ function supply(target,points,length,trip){
+  const future=stops(points.filter(p=>p.km>=target.km+5&&p.offRouteMeters<=5000&&['doc','yes'].includes(level(p))).sort((a,b)=>a.km-b.km));
+  const first=future[0],backup=future[1];
+  const leg=p=>trip(target.km,p?.km??length,2*(p?.offRouteMeters||0)/1000);
+  // The first detour may already be spent when the shop turns out to be closed.
+  const firstDetour=first?leg(first)-trip(target.km,first.km):0;
+  const need=Math.ceil((leg(backup)+firstDetour+MARGIN)*RATE);
+  const choices=record(target)?.sizes||FORMATS;
+  return {first,backup,need,format:choices.find(g=>g>=need)};
  }
  function durationText(days){
   const value=Math.max(0,Number(days)||0);
@@ -29,11 +74,11 @@
   const rounded=Math.round(value);
   return 'environ '+rounded+' jour'+(rounded>1?'s':'');
  }
- const engine={remaining,assess,durationText};window.TraverseeGasTracker=engine;
+ const engine={remaining,assess,durationText,supply,card,label,level};window.TraverseeGasTracker=engine;
  let state=parseJSON(safeStorageGet(KEY))||{},position=null,points=null;
  /* Discard the former "cartouche en attente" workflow. Only the cartridge being used matters. */
- let migrating=state.schema!==2;
- if(migrating){delete state.pending;delete state.alert;delete state.plan;delete state.edit;state.schema=2;}
+ let migrating=state.schema!==3;
+ if(migrating){delete state.pending;delete state.alert;delete state.plan;delete state.edit;state.schema=3;}
  if('rest' in state){delete state.rest;migrating=true;}
  /* The removed "Pas de gaz ici" button used to persist exclusions indefinitely. */
  if('unavailable' in state){
@@ -52,6 +97,18 @@
   return points;
  }
  const fmt=n=>Math.max(0,Number(n)||0).toFixed(1).replace('.',',');
+ q('gasList').addEventListener('submit',e=>{
+  const form=e.target,id=form.dataset.check;
+  if(!id)return;
+  e.preventDefault();
+  const action=e.submitter?.name,sizes=Array.from(form.querySelectorAll('input:checked'),el=>+el.value);
+  if(!action&&!sizes.length){form.querySelector('[role=status]').textContent='Choisis au moins un format.';return}
+  state.checks??={};
+  if(action==='reset')delete state.checks[id];
+  else state.checks[id]={no:action==='no',sizes:action==='no'?[]:sizes,date:new Date().toLocaleDateString('fr-FR')};
+  delete state.alert;delete state.plan;
+  if(save()){update();window.TraverseeGas.refresh()}
+ });
  function decision(){
   if(!state.cart||!position)return null;
   return assess({
@@ -73,42 +130,22 @@
   const days=remaining(state.cart),d=decision();
   let target=currentTarget();
   if(state.alert&&!target)delete state.alert;
-  /* Keep a purchase warning, but never skip an earlier useful seller for a stale target. */
-  if(target&&position&&target.km>=position.km-.05&&d?.target&&d.target.km<target.km-.1){
-   state.alert={id:d.target.id,routeId:DATA.routeId};target=d.target;
-   state.plan={id:d.target.id,routeId:DATA.routeId};
+  const missed=!!(target&&position&&position.km>target.km+.1&&d?.kind==='urgent');
+  if(!missed){
+   target=d?.target||null;
+   if(target)state.plan={id:target.id,routeId:DATA.routeId};else delete state.plan;
+   if(target&&(d.kind==='urgent'||d.travel<=ALERT_LEAD_DAYS||(!d.next&&level(target)!=='yes')))state.alert=state.plan;
+   else delete state.alert;
   }
-  const previousPlan=state.plan?.routeId===DATA.routeId?getPoints().find(p=>p.id===state.plan.id):null;
-  if(!state.alert&&previousPlan&&d?.kind==='urgent'&&position&&position.km>previousPlan.km+.1)state.alert={id:previousPlan.id,routeId:DATA.routeId};
-  /* Store the useful point before the alert window, so a later app opening can still warn. */
-  if(d?.target&&d.kind!=='finish'&&!state.alert&&(!state.plan||state.plan.id!==d.target.id))state.plan={id:d.target.id,routeId:DATA.routeId};
-  const planned=state.plan?.routeId===DATA.routeId?getPoints().find(p=>p.id===state.plan.id):null;
-  const shouldAlert=!!d&&(d.kind==='urgent'||(d.kind==='buy'&&(window.TraverseeRoutes?.pace.journeyDays(position.km,d.target.km)??Math.max(0,d.target.km-position.km)/PACE)<=ALERT_LEAD_DAYS));
-  if(!state.alert&&shouldAlert&&d.target){state.alert={id:d.target.id,routeId:DATA.routeId};target=d.target;}
-  if(d?.kind==='finish'&&!state.alert)delete state.plan;
-  target=currentTarget()||target||planned;
   if(before!==JSON.stringify(state)||migrating)save();
-  const missed=!!(target&&position&&position.km>target.km+.1);
   const activeAlert=!!state.alert;
-  const outOfRange=!missed&&d?.kind==='urgent'&&d.target?.id===target?.id;
   const label=target?pointLabel(target,target.km):'';
   const distance=target&&position?fmt(Math.max(0,target.km-position.km)):'';
   const place=label;
-  const next=target?getPoints().filter(p=>p.kind!=='contact'&&p.offRouteMeters<=5000&&p.km>target.km+.05).sort((a,b)=>a.km-b.km)[0]:null;
-  const gapKm=target?Math.max(0,(next?.km??DATA.routeLengthKm)-target.km):0;
-  const gapDays=target?(window.TraverseeRoutes?.pace.journeyDays(target.km,next?.km??DATA.routeLengthKm,2*(next?.offRouteMeters||0)/1000)??(gapKm+2*(next?.offRouteMeters||0)/1000)/PACE):0;
-  const format=[100,230,450].find(grams=>grams/RATE>=gapDays+MARGIN);
-  const purchase='Cherche '+(format?'une cartouche de '+format+' g':'du gaz');
-  const alternative=target&&position?getPoints().filter(p=>p.kind!=='contact'&&p.offRouteMeters<=5000&&p.km>=position.km-.05&&p.km<target.km-.05).sort((a,b)=>a.km-b.km)[0]:null;
-
-  let title='Gaz',detail='Déclare la cartouche que tu utilises.';
-  if(state.cart){
-   if(activeAlert) {title=missed?'Cherche du gaz dès que possible':outOfRange?'Cherche du gaz dès maintenant':purchase+' dans '+distance+' km';detail=missed?'Tu as dépassé le magasin repéré.':outOfRange?'Le prochain magasin possible est dans '+distance+' km, au-delà de ton autonomie estimée.':place;}
-   else if(!position) {title='Gaz · '+durationText(days);detail='Indique ton km pour calculer le prochain achat.';}
-   else if(d?.kind==='finish') {title='Gaz · '+durationText(days);detail='Rien à faire : autonomie suffisante jusqu’à l’arrivée.';}
-   else if(d?.target) {title='Gaz · '+durationText(days);detail='Magasin possible dans '+distance+' km.';}
-   else {title='Gaz · '+durationText(days);detail='Cherche un magasin : les possibilités enregistrées sont trop loin.';}
-  }
+  const plan=d?.kind==='buy'?supply(target,getPoints(),DATA.routeLengthKm,window.TraverseeRoutes?.pace.journeyDays||((a,b,x=0)=>(b-a+x)/PACE)):null;
+  const purchase=plan?.format?'Prévoir '+plan.format+' g':'Confirme un autre arrêt';
+  const title=d?.kind==='urgent'?'Gaz · vérifie tes options maintenant':plan?.format?purchase+' dans '+distance+' km':purchase;
+  const detail=d?.kind==='urgent'?'Aucun point fiable avant la réserve.':place;
   const banner=q('homeGasAlert');
   banner.classList.toggle('gasWarning',!!activeAlert||!!(d?.kind==='urgent'));
   banner.hidden=!state.cart||!(activeAlert||d?.kind==='urgent');
@@ -128,19 +165,32 @@
    result.innerHTML='<strong>Quelle cartouche utilises-tu ?</strong>';
   }else if(!position){
    result.innerHTML='<strong>Cartouche enregistrée</strong><p>Indique ton kilomètre pour que l’app calcule quand acheter.</p>';
-  }else if(activeAlert){
-   const heading=missed?'Cherche du gaz dès que possible':outOfRange?'Cherche du gaz dès maintenant':purchase+' dans '+distance+' km';
-   result.innerHTML='<strong>'+esc(heading)+'</strong>'+(missed?'<p>'+esc('Tu as dépassé le magasin repéré'+(place?' : '+place:'')+'.')+'</p>':place?'<p>'+esc(place)+'</p>':'');
-   if(!missed){
-    if(!outOfRange)result.innerHTML+='<button type="button" class="gasDirections" data-gas-map="'+esc(target.id)+'">Voir la carte</button>';
-   }
-   if(alternative&&!missed)result.innerHTML+='<p class="gasFollow">Autre magasin possible dans '+fmt(alternative.km-position.km)+' km : '+esc(pointLabel(alternative,alternative.km))+'.</p>';
   }else if(d?.kind==='finish'){
-   result.innerHTML='<strong>Pas d’achat prévu</strong><p>Selon l’estimation, ta cartouche couvre la fin du parcours.</p>';
-  }else if(d?.target){
-   result.innerHTML='<strong>Ravitaillement à prévoir</strong><p>Magasin possible dans '+distance+' km.</p>'+(place?'<p>'+esc(place)+'</p>':'')+(target?'<button type="button" class="gasDirections" data-gas-map="'+esc(target.id)+'">Voir la carte</button>':'');
+   result.innerHTML='<strong>Pas d’achat prévu</strong><p>Tu peux rejoindre l’arrivée avec deux jours de réserve.</p>';
   }else{
-   result.innerHTML='<strong>Cherche un vendeur de gaz</strong><p>Aucun magasin possible enregistré à portée de ton autonomie estimée.</p>';
+   const urgent=d?.kind==='urgent';
+   const lead=urgent?d.target:target;
+   const name=p=>esc(pointLabel(p,p.km));
+   let html='<strong>'+esc(title)+'</strong>';
+   if(missed)html+='<p>Tu as dépassé le magasin repéré.</p>';
+   if(urgent)html+='<p>Aucun point documenté à portée avec la réserve. Appelle avant de continuer.</p>';
+   if(lead){
+    if(urgent&&d.travel>days)html+='<p>Ce point dépasse ton autonomie estimée.</p>';
+    html+='<p>'+name(lead)+' · km '+fmt(lead.km)+(urgent?' · dans '+fmt(Math.max(0,lead.km-position.km))+' km':'')+'</p><p class="gasReliability">'+esc(engine.label(lead))+'</p>';
+    html+='<button type="button" class="gasDirections" data-gas-map="'+esc(lead.id)+'">Voir la carte</button>';
+    if(lead.phone)html+=' <a class="gasDial" href="tel:'+esc(lead.phone.replace(/[^+0-9]/g,''))+'">Appeler</a>';
+   }
+   if(plan){
+    if(!d.next&&level(target)!=='yes')html+='<p class="gasReliability">Aucun autre arrêt documenté à portée. Confirme ce point dès maintenant.</p>';
+    if(d.next)html+='<p>Si ce magasin est fermé, essaie '+name(d.next)+'.</p>';
+    html+='<p class="gasFollow">Après achat · '+plan.need+' g minimum, réserve comprise. '+(plan.first?'Prochain arrêt : '+name(plan.first)+'. Repli : '+(plan.backup?name(plan.backup):'arrivée')+'.':'Jusqu’à l’arrivée.')+'</p>';
+    if(!plan.format || plan.format>110){
+     if(!plan.format)html+='<p>Aucun format prévu ne suffit seul.</p>';
+     const intermediate=getPoints().filter(p=>p.km>target.km+5&&p.km<(plan.backup?.km??DATA.routeLengthKm)-5&&level(p)==='call'&&p.phone&&p.offRouteMeters<=2000).sort((a,b)=>a.km-b.km)[0];
+     if(intermediate)html+='<p>À vérifier pour raccourcir ce trajet · <a href="tel:'+esc(intermediate.phone.replace(/[^+0-9]/g,''))+'">'+name(intermediate)+'</a></p>';
+    }
+   }
+   result.innerHTML=html+'<p class="gasEstimate">11 g/j · 2 jours de réserve · départ avec une cartouche neuve. Confirme le raccord, le stock et les horaires. Les simples pistes sont exclues du calcul.</p>';
   }
 
   q('gasNewCart').hidden=!state.cart;
@@ -150,15 +200,15 @@
   q('gasCorrect').hidden=!state.cart||!!state.edit;
   q('gasNewCart').hidden=!state.cart||!!state.edit;
   q('gasFormTitle').textContent=state.correcting?'Corriger la cartouche en cours':state.cart?'Nouvelle cartouche commencée':'Quelle cartouche utilises-tu ?';
-  if(state.cart&&!state.edit){q('gasFormat').value=[100,230,450].includes(state.cart.grams)?String(state.cart.grams):'other';q('gasCustom').value=state.cart.grams;q('gasFormat').onchange();q('gasStarted').value=dateText();}
+  if(state.cart&&!state.edit){q('gasFormat').value=FORMATS.includes(state.cart.grams)?String(state.cart.grams):'other';q('gasCustom').value=state.cart.grams;q('gasFormat').onchange();q('gasStarted').value=dateText();}
  }
- q('gasTracker').innerHTML='<div id="gasTrackerHead" class="gasTrackerHead"><div class="gasEyebrow">CARTOUCHE EN COURS</div><div id="gasCartStatus" class="gasCartStatus"></div></div><div id="gasDecision" role="status" aria-live="polite"></div><div class="gasTrackerActions gasMainActions"><button type="button" id="gasNewCart">Je change de cartouche</button></div><form id="gasCartForm"><p id="gasFormTitle" class="gasFormIntro">'+(state.cart?'Nouvelle cartouche commencée':'Quelle cartouche utilises-tu ?')+'</p><label for="gasFormat">Contenance</label><select id="gasFormat" required><option value="" disabled selected>Choisis ta cartouche</option><option value="100">100 g</option><option value="230">230 g</option><option value="450">450 g</option><option value="other">Autre format</option></select><input id="gasCustom" type="number" min="1" max="1000" placeholder="Poids en grammes" aria-label="Poids de gaz en grammes" hidden><label for="gasStarted">Date de début</label><input id="gasStarted" type="date" required><div class="gasTrackerActions"><button type="submit">Enregistrer</button><button type="button" id="gasCancel">Annuler</button></div></form><button type="button" id="gasCorrect" class="gasEditCart">Modifier ma cartouche</button><p id="gasTrackerMessage" role="status"></p>';
+ q('gasTracker').innerHTML='<div id="gasTrackerHead" class="gasTrackerHead"><div class="gasEyebrow">CARTOUCHE EN COURS</div><div id="gasCartStatus" class="gasCartStatus"></div></div><div id="gasDecision" role="status" aria-live="polite"></div><div class="gasTrackerActions gasMainActions"><button type="button" id="gasNewCart">Je change de cartouche</button></div><form id="gasCartForm"><p id="gasFormTitle" class="gasFormIntro">'+(state.cart?'Nouvelle cartouche commencée':'Quelle cartouche utilises-tu ?')+'</p><label for="gasFormat">Contenance</label><select id="gasFormat" required><option value="" disabled selected>Choisis ta cartouche</option><option value="100">100 g</option><option value="110">110 g</option><option value="230">230 g</option><option value="450">450 g</option><option value="other">Autre format</option></select><input id="gasCustom" type="number" min="1" max="1000" placeholder="Poids en grammes" aria-label="Poids de gaz en grammes" hidden><label for="gasStarted">Date de début</label><input id="gasStarted" type="date" required><div class="gasTrackerActions"><button type="submit">Enregistrer</button><button type="button" id="gasCancel">Annuler</button></div></form><button type="button" id="gasCorrect" class="gasEditCart">Modifier ma cartouche</button><p id="gasTrackerMessage" role="status"></p>';
  q('gasStarted').value=dateText();q('gasStarted').max=dateText();
  q('gasFormat').onchange=()=>{q('gasCustom').hidden=q('gasFormat').value!=='other';q('gasCustom').required=q('gasFormat').value==='other'};
  function grams(){const n=Number(q('gasFormat').value==='other'?q('gasCustom').value:q('gasFormat').value);return n>0&&n<=1000?n:null;}
  q('gasNewCart').onclick=()=>{state.edit=true;delete state.correcting;q('gasFormat').value='';q('gasCustom').value='';q('gasFormat').onchange();q('gasStarted').value=dateText();update()};
  q('gasCancel').onclick=()=>{delete state.edit;delete state.correcting;update()};
- q('gasCorrect').onclick=()=>{state.edit=true;state.correcting=true;if(state.cart){q('gasFormat').value=[100,230,450].includes(state.cart.grams)?String(state.cart.grams):'other';q('gasCustom').value=state.cart.grams;q('gasFormat').onchange();q('gasStarted').value=state.cart.started}update()};
+ q('gasCorrect').onclick=()=>{state.edit=true;state.correcting=true;if(state.cart){q('gasFormat').value=FORMATS.includes(state.cart.grams)?String(state.cart.grams):'other';q('gasCustom').value=state.cart.grams;q('gasFormat').onchange();q('gasStarted').value=state.cart.started}update()};
  q('gasCartForm').onsubmit=e=>{e.preventDefault();const n=grams(),started=q('gasStarted').value;if(!n||!started||startTime(started)>Date.now())return;state.cart={grams:n,started};delete state.alert;delete state.plan;delete state.edit;delete state.correcting;if(save())update()};
  q('homeGasAlert').onclick=()=>{q('openGasBtn').click();update()};
  window.addEventListener('traversee-home-position',e=>{
